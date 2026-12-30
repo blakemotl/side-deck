@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Side Deck</title>
+<link rel="manifest" href="/static/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Side Deck">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500&display=swap');
+
+  :root {
+    --bg: #13131f;
+    --surface: #1c1c2e;
+    --surface2: #24243e;
+    --border: #32324a;
+    --accent: #7b9ef0;
+    --accent-dim: rgba(123,158,240,0.12);
+    --muted-color: #e06c75;
+    --text: #cdd6f4;
+    --text-dim: #6c7086;
+    --radius: 14px;
+    --card-h: 68px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+    min-height: 100dvh;
+    padding-bottom: 32px;
+    overscroll-behavior: none;
+  }
+
+  /* ── Header ── */
+  header {
+    padding: 18px 16px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 10;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    /* needed so absolutely-positioned tab-bar centres within the header */
+    isolation: isolate;
+  }
+
+  .wake-btn {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 8px 11px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text-dim);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.2s, color 0.2s, border-color 0.2s, opacity 0.15s;
+    white-space: nowrap;
+    /* Its own compositing layer, isolated from the header's backdrop-filter blur —
+       without this, Safari can leave a stale smear of the adjacent Sounds tab
+       behind when this button repaints on click (known backdrop-filter + sibling
+       repaint bug, hence why it was intermittent). */
+    transform: translateZ(0);
+  }
+  /* Block display kills the inline baseline gap; flex centres it in the span */
+  .wake-btn #wakeBtnIcon {
+    display: flex;
+    align-items: center;
+  }
+  .wake-btn svg { display: block; width: 16px; height: 16px; }
+  .wake-btn span:empty { display: none; }
+  .wake-btn:active { opacity: 0.65; }
+  .wake-btn.awake {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: rgba(97,175,239,0.08);
+  }
+  .wake-btn.offline {
+    color: var(--muted-color);
+    border-color: var(--muted-color);
+    background: rgba(224,108,117,0.08);
+  }
+
+
+
+  /* ── Card list ── */
+  .sessions-grid {
+    padding: 12px 12px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .empty {
+    text-align: center;
+    padding: 80px 20px;
+    color: var(--text-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+  }
+
+  /* ── The card ── */
+  .card {
+    position: relative;
+    overflow: hidden;
+    height: var(--card-h);
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    /* horizontal drag only — vertical scrolling still works */
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: ew-resize;
+    transition: border-color 0.2s;
+  }
+
+  /* Card enter/exit animations */
+  .sessions-grid > * {
+    animation: card-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+  }
+  .sessions-grid > .leaving {
+    animation: card-out 0.22s ease-in both;
+    pointer-events: none;
+  }
+  @keyframes card-in {
+    0%   { opacity: 0; transform: translateY(-8px) scale(0.96); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes card-out {
+    0%   { opacity: 1; transform: translateX(0) scale(1); max-height: 200px; margin-bottom: 8px; }
+    100% { opacity: 0; transform: translateX(20px) scale(0.96); max-height: 0; margin-bottom: 0; padding: 0; border-width: 0; }
+  }
+
+  .card.muted {
+    border-color: rgba(224,108,117,0.35);
+  }
+
+  /* Volume fill layer */
+  .vol-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 100%;
+    transform-origin: left center;
+    transform: scaleX(0);
+    background: linear-gradient(
+      to right,
+      rgba(123,158,240,0.28) 0%,
+      rgba(123,158,240,0.06) 100%
+    );
+    pointer-events: none;
+    will-change: transform;
+    transition: transform 0.25s ease-out;
+  }
+
+  .card.dragging .vol-fill {
+    transition: none;
+  }
+
+  .card.muted .vol-fill {
+    background: linear-gradient(
+      to right,
+      rgba(224,108,117,0.22) 0%,
+      rgba(224,108,117,0.05) 100%
+    );
+  }
+
+  /* Noise overlay to dither gradient banding. Pre-rendered to a tiled data-URI
+     (see generateGrainTexture()) instead of a live feTurbulence filter — a live
+     SVG filter per card is expensive to paint/composite and was already known
+     to jank on iOS (see .discord-panel override below); this scales to any
+     number of session cards at effectively zero per-card cost. */
+  .card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--grain-img);
+    background-repeat: repeat;
+    background-size: var(--grain-tile) var(--grain-tile);
+    opacity: 0.035;
+    border-radius: var(--radius);
+  }
+
+  /* Content row — sits above the fill */
+  .card-inner {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 12px;
+    pointer-events: none; /* card handles pointer events; mute-btn re-enables below */
+  }
+
+  .app-icon {
+    width: 36px; height: 36px;
+    border-radius: 9px;
+    background: var(--surface2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .app-icon img {
+    width: 26px; height: 26px;
+    object-fit: contain;
+  }
+
+  .app-name {
+    flex: 1;
+    font-size: 15px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .vol-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--accent);
+    min-width: 40px;
+    text-align: right;
+    transition: color 0.15s;
+  }
+
+  .card.muted .vol-label { color: var(--muted-color); }
+
+  /* Mute button re-enables pointer events so it's tappable */
+  .mute-btn {
+    pointer-events: all;
+    width: 44px; height: 44px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-dim);
+    flex-shrink: 0;
+    transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+    touch-action: manipulation;
+  }
+
+  .mute-btn:active { transform: scale(0.88); }
+
+  .mute-btn.active {
+    background: rgba(224,108,117,0.18);
+    border-color: var(--muted-color);
+    color: var(--muted-color);
+  }
+
+
+  /* Loading */
+  .loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 80px 20px;
+    gap: 8px;
+    color: var(--text-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+  }
+
+  .spinner {
+    width: 16px; height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg) } }
+
+  /* ── Discord voice panel ─────────────────────────────────────────────────── */
+
+  .discord-entry {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Expand button sits in the mute-btn slot — same size, no layout shift */
+  .expand-btn {
+    pointer-events: all;
+    width: 44px; height: 44px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-dim);
+    flex-shrink: 0;
+    transition: color 0.15s, border-color 0.15s, transform 0.25s ease;
+    touch-action: manipulation;
+  }
+  .expand-btn:active { opacity: 0.6; }
+  .expand-btn.open {
+    color: var(--accent);
+    border-color: var(--accent);
+    transform: rotate(180deg);
+  }
+
+  .discord-panel {
+    overflow: hidden;
+    height: 0;
+  }
+  .discord-panel-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 0 4px 16px;
+    border-left: 2px solid var(--border);
+    margin-left: 6px;
+  }
+
+  .discord-panel .card { --card-h: 58px; }
+
+  .round-icon { border-radius: 50% !important; }
+
+  /* ── Tab bar ─────────────────────────────────────────────────────────────── */
+
+  .tab-bar {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+  }
+
+  .tab {
+    padding: 5px 13px;
+    border: 1px solid transparent;
+    border-radius: 20px;
+    background: none;
+    color: var(--text-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+    transform: translateZ(0); /* own compositing layer — see .wake-btn comment */
+  }
+
+  .tab.active {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+
+  /* ── Soundboard ──────────────────────────────────────────────────────────── */
+
+  .sb-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .sb-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 14px 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.12s, border-color 0.12s, transform 0.1s, opacity 0.15s;
+    min-height: 84px;
+  }
+
+  .sb-btn:active:not(:disabled) { transform: scale(0.92); }
+
+  .sb-btn.playing {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+
+  .sb-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .sb-emoji {
+    font-size: 30px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sb-emoji img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+  }
+
+  .sb-emoji-placeholder {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .sb-name {
+    font-size: 11px;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-weight: 500;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    color: var(--text-dim);
+  }
+
+  .sb-msg {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--text-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  /* ── Soundboard filters ──────────────────────────────────────────────────── */
+
+  .sb-filters {
+    display: flex;
+    gap: 6px;
+    padding: 10px 12px 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .sb-filters::-webkit-scrollbar { display: none; }
+
+  .sb-chip {
+    flex-shrink: 0;
+    padding: 5px 13px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    color: var(--text-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .sb-chip.active {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+
+  /* ── Alphabetical section headers ───────────────────────────────────────── */
+
+  .sb-section-header {
+    grid-column: 1 / -1;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 10px 2px 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sb-section-header:first-child { padding-top: 4px; }
+
+  /* ── Update notice ──────────────────────────────────────────────────────── */
+
+  .update-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 12px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 14px;
+    background: var(--accent-dim);
+    font-size: 14px;
+  }
+  .update-bar[hidden], .update-bar [hidden] { display: none; }
+  .update-bar span { flex: 1; min-width: 0; }
+  .update-bar a { color: var(--accent); white-space: nowrap; }
+  .update-bar button {
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--bg);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="tab-bar">
+    <button class="tab active" id="tabMixer">Mixer</button>
+    <button class="tab" id="tabSoundboard">Sounds</button>
+  </div>
+  <button class="wake-btn" id="wakeLockBtn">
+    <span id="wakeBtnIcon"></span>
+    <span id="wakeBtnText">connecting</span>
+  </button>
+</header>
+
+<div id="updateBar" class="update-bar" role="status" hidden>
+  <span id="updateText"></span>
+  <a id="updateNotes" target="_blank" rel="noopener">What's new</a>
+  <button id="updateBtn">Update</button>
+</div>
+
+<div id="mixerPanel">
+  <div id="content" class="sessions-grid">
+    <div class="loading"><div class="spinner"></div> loading…</div>
+  </div>
+</div>
+<div id="soundboardPanel" style="display:none">
+  <div class="sb-msg">Join a voice channel to play sounds.</div>
+</div>
+
+<script>
+  function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+
+  // Pre-render one tileable noise texture and share it across every card's
+  // ::after via a CSS var, instead of a live feTurbulence SVG filter per card
+  // (that was expensive enough to visibly jank on iOS with just a handful of cards).
+  // Rendered at devicePixelRatio so it stays a fine grain on Retina screens instead
+  // of stretching into visible blotches, and oversampled-then-downscaled so the
+  // result is soft like the original fractalNoise instead of harsh per-pixel static.
+  (function generateGrainTexture() {
+    const dpr = window.devicePixelRatio || 1;
+    const tileCss = 48;
+    const outSize = Math.round(tileCss * dpr);
+    const srcSize = outSize * 2;
+
+    const src = document.createElement('canvas');
+    src.width = src.height = srcSize;
+    const sctx = src.getContext('2d');
+    const img = sctx.createImageData(srcSize, srcSize);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = (Math.random() * 255) | 0;
+      img.data[i] = img.data[i+1] = img.data[i+2] = v;
+      img.data[i+3] = 255;
+    }
+    sctx.putImageData(img, 0, 0);
+
+    const out = document.createElement('canvas');
+    out.width = out.height = outSize;
+    out.getContext('2d').drawImage(src, 0, 0, srcSize, srcSize, 0, 0, outSize, outSize);
+
+    document.documentElement.style.setProperty('--grain-img', `url(${out.toDataURL()})`);
+    document.documentElement.style.setProperty('--grain-tile', tileCss + 'px');
+  })();
+
+  const ICON_VOL     = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
+  const ICON_MUTE    = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+  const ICON_CHEVRON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+  const ICON_SUN     = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/></svg>`;
+  const ICON_MOON    = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+  const ICON_OFFLINE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.56 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg>`;
+
+  let sessions = [];
+  let pendingUpdates = {};         // pid -> { volume, muted?, timer, clearTimer }
+  let pendingDiscordUpdates = {};  // user_id -> { volume?, mute?, timer, clearTimer }
+  let iconCache = {};              // pid -> data URI (server omits unchanged icons)
+  let discordVoice = { in_call: false };
+  let discordExpanded = false;
+
+  // ── Server connection ────────────────────────────────────────────────────────
+  // Server → page: Server-Sent Events on /api/events (full state on connect, then
+  // changes). Page → server: JSON POSTs. Both are plain browser APIs, no library.
+
+  let events = null;
+  let lastEventAt = 0;
+  let lastAuthCheck = 0;
+
+  function connectEvents() {
+    if (events) events.close();
+    lastEventAt = Date.now();
+    events = new EventSource('/api/events');
+    events.onopen  = () => { lastEventAt = Date.now(); setStatus(true); };
+    events.onerror = () => { setStatus(false); checkAuth(); };
+    events.addEventListener('ping', () => { lastEventAt = Date.now(); });
+    events.addEventListener('sessions', e => {
+      lastEventAt = Date.now();
+      setStatus(true);
+      mergeAndRender(JSON.parse(e.data));
+    });
+    events.addEventListener('update', e => { lastEventAt = Date.now(); showUpdate(JSON.parse(e.data)); });
+    events.addEventListener('discord_voice', e => {
+      lastEventAt = Date.now();
+      const data = JSON.parse(e.data);
+      const wasInCall = discordVoice.in_call;
+      discordVoice = data;
+      refreshDiscordPanel();
+      // When in_call status changes, reset the soundboard so it reloads fresh
+      if (data.in_call !== wasInCall) {
+        sbLoaded = false;
+        if (activeTab === 'soundboard') loadSoundboard();
+      }
+    });
+  }
+
+  // ── Updates ──────────────────────────────────────────────────────────────────
+
+  let serverVersion = null;
+
+  function showUpdate(u) {
+    // The PC was updated while this page was open: load the page that goes with it.
+    if (serverVersion && u.current !== serverVersion) { location.reload(); return; }
+    serverVersion = u.current;
+    const busy = u.phase === 'downloading' || u.phase === 'installing';
+    document.getElementById('updateBar').hidden = !u.available;
+    document.getElementById('updateText').textContent =
+      u.phase === 'downloading' ? `Downloading ${u.available}…` :
+      u.phase === 'installing' ? `Installing ${u.available}…` :
+      u.phase === 'failed' ? `Update failed. ${u.error}` : `Version ${u.available} available`;
+    const btn = document.getElementById('updateBtn'), notes = document.getElementById('updateNotes');
+    btn.hidden = busy;
+    btn.disabled = false;
+    btn.textContent = u.phase === 'failed' ? 'Try again' : 'Update';
+    notes.hidden = busy || !u.notes;
+    if (u.notes) notes.href = u.notes;
+  }
+
+  document.getElementById('updateBtn').addEventListener('click', e => {
+    e.currentTarget.disabled = true;
+    fetch('/api/update', { method: 'POST' })
+      .then(r => { if (r.status === 401 || r.status === 403) checkAuth(); })
+      .catch(() => setStatus(false));
+  });
+
+  // EventSource can't see HTTP status codes, so an expired login would otherwise look
+  // like a network drop forever. Ask a normal endpoint and go where it says.
+  async function checkAuth() {
+    const now = Date.now();
+    if (now - lastAuthCheck < 5000) return;
+    lastAuthCheck = now;
+    try {
+      const r = await fetch('/api/sessions', { cache: 'no-store' });
+      if (r.status === 401) {
+        location.href = '/login?next=' + encodeURIComponent(location.pathname);
+      } else if (r.status === 403) {
+        const j = await r.json().catch(() => ({}));
+        if (j.error === 'setup_required') location.href = '/setup';
+      }
+    } catch { /* offline: EventSource keeps retrying */ }
+  }
+
+  // The server sends something at least every 15s; a silent stream is a dead one
+  // (common after a phone sleeps), so rebuild it rather than wait for the OS to notice.
+  setInterval(() => {
+    if (Date.now() - lastEventAt > 25000) { setStatus(false); connectEvents(); }
+  }, 5000);
+
+  // One request in flight per target, newest value wins: drag updates can't arrive
+  // out of order and snap the slider back.
+  const postQueues = {};
+  function postLatest(url, key, payload) {
+    const q = postQueues[url + key] ||= { busy: false, next: null };
+    if (q.busy) { q.next = { ...(q.next || {}), ...payload }; return; }
+    q.busy = true;
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(r => {
+      if (r.status === 401 || r.status === 403) checkAuth();
+    }).catch(() => setStatus(false)).finally(() => {
+      q.busy = false;
+      if (q.next) { const n = q.next; q.next = null; postLatest(url, key, n); }
+    });
+  }
+
+  connectEvents();
+
+// ── Status ───────────────────────────────────────────────────────────────────
+
+  let _wakeActive           = false;
+  let _connected            = false;
+  let _wakeManuallyDisabled = false;
+
+  function _renderStatus() {
+    const btn  = document.getElementById('wakeLockBtn');
+    const icon = document.getElementById('wakeBtnIcon');
+    const txt  = document.getElementById('wakeBtnText');
+    if (!_connected) {
+      btn.className  = 'wake-btn offline';
+      icon.innerHTML = ICON_OFFLINE;
+      txt.textContent = 'offline';
+      btn.title = '';
+    } else if (_wakeActive) {
+      btn.className  = 'wake-btn awake';
+      icon.innerHTML = ICON_SUN;
+      txt.textContent = '';
+      btn.title = 'Screen stays on. Tap to let it sleep.';
+    } else {
+      btn.className  = 'wake-btn';
+      icon.innerHTML = ICON_MOON;
+      txt.textContent = '';
+      btn.title = 'Screen can sleep. Tap to keep it on.';
+    }
+  }
+
+  function setStatus(ok) {
+    _connected = ok;
+    _renderStatus();
+    if (!ok && wakeLock) {
+      try { wakeLock.release(); } catch (_) {}
+    } else if (ok && !_wakeManuallyDisabled) {
+      acquireWakeLock();
+    }
+  }
+
+  // ── Data ─────────────────────────────────────────────────────────────────────
+
+  function mergeAndRender(newSessions) {
+    // Merge icon cache: server only sends 'icon' when it changes (omitted key
+    // means "use what you already had"). null means "no icon found".
+    sessions = newSessions.map(s => {
+      if ('icon' in s) iconCache[s.pid] = s.icon;
+      const merged = { ...s, icon: ('icon' in s) ? s.icon : (iconCache[s.pid] ?? null) };
+      const p = pendingUpdates[s.pid];
+      if (!p) return merged;
+      return { ...merged, volume: p.volume, ...(p.muted !== undefined && { muted: p.muted }) };
+    });
+    // GC icon cache for sessions that no longer exist
+    const live = new Set(newSessions.map(s => s.pid));
+    Object.keys(iconCache).forEach(pid => {
+      if (!live.has(parseInt(pid))) delete iconCache[pid];
+    });
+    renderSessions();
+  }
+
+  // ── Render ───────────────────────────────────────────────────────────────────
+
+  function renderSessions() {
+    const container = document.getElementById('content');
+
+    if (!sessions.length) {
+      container.innerHTML = '<div class="empty">nothing playing</div>';
+      return;
+    }
+
+    const existingEntries = {};
+    container.querySelectorAll('[data-pid]').forEach(el => {
+      if (el.classList.contains('leaving')) return;  // ignore cards animating out
+      existingEntries[el.dataset.pid] = el;
+    });
+
+    if (!Object.keys(existingEntries).length) container.innerHTML = '';
+
+    const newPids = new Set(sessions.map(s => String(s.pid)));
+    Object.keys(existingEntries).forEach(pid => {
+      if (!newPids.has(pid)) {
+        const el = existingEntries[pid];
+        if (el.classList.contains('leaving')) return;  // already animating out
+        el.classList.add('leaving');
+        el.addEventListener('animationend', () => el.remove(), { once: true });
+      }
+    });
+
+    sessions.forEach(s => {
+      const pid = String(s.pid);
+      if (existingEntries[pid] && !pendingUpdates[s.pid]) {
+        const card = existingEntries[pid].classList.contains('card')
+          ? existingEntries[pid]
+          : existingEntries[pid].querySelector('.card');
+        updateCard(card, s);
+      } else if (!existingEntries[pid]) {
+        container.appendChild(createCard(s));
+      }
+    });
+  }
+
+  function updateCard(card, s) {
+    // Only touch the DOM when values actually change — saves repeated
+    // innerHTML reparses now that the watcher emits every 0.5s.
+    const fill = card.querySelector('.vol-fill');
+    const newTransform = `scaleX(${s.volume / 100})`;
+    if (fill.style.transform !== newTransform) fill.style.transform = newTransform;
+
+    const label = card.querySelector('.vol-label');
+    const newText = String(s.volume);
+    if (label.textContent !== newText) label.textContent = newText;
+
+    const btn = card.querySelector('.mute-btn');
+    if (btn) {
+      const wasActive = btn.classList.contains('active');
+      if (wasActive !== !!s.muted) {
+        btn.classList.toggle('active', !!s.muted);
+        btn.innerHTML = s.muted ? ICON_MUTE : ICON_VOL;
+      }
+    }
+
+    if (card.classList.contains('muted') !== !!s.muted) {
+      card.classList.toggle('muted', !!s.muted);
+    }
+
+    // Apply icon if it became available after the card was first created
+    const iconEl = card.querySelector('.app-icon');
+    if (iconEl && s.icon && !iconEl.querySelector('img')) {
+      iconEl.innerHTML = `<img src="${s.icon}" alt="">`;
+    }
+  }
+
+  function createCard(s) {
+    const card = document.createElement('div');
+    card.className = `card${s.muted ? ' muted' : ''}`;
+
+    if (s.is_discord) {
+      card.dataset.pid = s.pid;  // needed for onMute
+      card.innerHTML = `
+        <div class="vol-fill" style="transform:scaleX(${s.volume / 100})"></div>
+        <div class="card-inner">
+          <div class="app-icon">${s.icon ? `<img src="${s.icon}" alt="">` : escapeHtml(s.name.slice(0,2).toUpperCase())}</div>
+          <div class="app-name">${escapeHtml(s.name)}</div>
+          <div class="vol-label">${s.volume}</div>
+          <button class="mute-btn ${s.muted ? 'active' : ''}">${s.muted ? ICON_MUTE : ICON_VOL}</button>
+          <button class="expand-btn${discordExpanded ? ' open' : ''}">${ICON_CHEVRON}</button>
+        </div>
+      `;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'discord-entry';
+      wrapper.dataset.pid = s.pid;
+      const panel = document.createElement('div');
+      panel.className = 'discord-panel';
+      const panelInner = document.createElement('div');
+      panelInner.className = 'discord-panel-inner';
+      panel.appendChild(panelInner);
+      wrapper.appendChild(card);
+      wrapper.appendChild(panel);
+      panel.style.height = discordExpanded ? 'auto' : '0';
+      card.querySelector('.expand-btn').style.display = discordVoice.in_call ? '' : 'none';
+      let _panelAnim = null;
+      card.querySelector('.mute-btn').addEventListener('click', onMute);
+      card.querySelector('.expand-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        discordExpanded = !discordExpanded;
+        e.currentTarget.classList.toggle('open', discordExpanded);
+        if (_panelAnim) { _panelAnim.cancel(); _panelAnim = null; }
+        const fromH = panel.offsetHeight;
+        const toH = discordExpanded ? panelInner.scrollHeight : 0;
+        panel.style.willChange = 'height';
+        _panelAnim = panel.animate(
+          [{ height: fromH + 'px' }, { height: toH + 'px' }],
+          { duration: 260, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' }
+        );
+        _panelAnim.onfinish = () => {
+          panel.style.willChange = 'auto';
+          panel.style.height = discordExpanded ? 'auto' : '0';
+          _panelAnim = null;
+        };
+        _panelAnim.oncancel = () => { _panelAnim = null; };
+      });
+      initDrag(card, s.pid);
+      refreshDiscordPanel();
+      return wrapper;
+    }
+
+    card.innerHTML = `
+      <div class="vol-fill" style="transform:scaleX(${s.volume / 100})"></div>
+      <div class="card-inner">
+        <div class="app-icon">${s.icon ? `<img src="${s.icon}" alt="">` : escapeHtml(s.name.slice(0,2).toUpperCase())}</div>
+        <div class="app-name">${escapeHtml(s.name)}</div>
+        <div class="vol-label">${s.volume}</div>
+        <button class="mute-btn ${s.muted ? 'active' : ''}">
+          ${s.muted ? ICON_MUTE : ICON_VOL}
+        </button>
+      </div>
+    `;
+
+    card.querySelector('.mute-btn').addEventListener('click', onMute);
+    card.dataset.pid = s.pid;
+    initDrag(card, s.pid);
+    return card;
+  }
+
+  // ── Drag interaction ─────────────────────────────────────────────────────────
+
+  function initDrag(card, pid) {
+    let startX = 0, startY = 0, active = false, decided = false;
+    let rect = null;
+    let rafScheduled = false;
+    let lastClientX = 0;
+    // Cached once at card creation — updateCard() mutates these nodes in place
+    // rather than replacing them, so these refs stay valid for the card's lifetime.
+    const fillEl  = card.querySelector('.vol-fill');
+    const labelEl = card.querySelector('.vol-label');
+
+    card.addEventListener('pointerdown', e => {
+      if (e.target.closest('.mute-btn') || e.target.closest('.expand-btn')) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      active = false;
+      decided = false;
+    });
+
+    card.addEventListener('pointermove', e => {
+      if (!e.buttons) return;
+      if (decided && !active) return; // already decided it's a scroll
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!decided && Math.sqrt(dx * dx + dy * dy) < 12) return; // wait for clear intent
+
+      if (!decided) {
+        decided = true;
+        if (Math.abs(dy) * 1.2 >= Math.abs(dx)) return; // vertical swipe — let browser scroll
+        active = true;
+        card.classList.add('dragging');
+        card.setPointerCapture(e.pointerId);
+        // Read layout once at drag start instead of on every pointermove — the
+        // card doesn't move during a horizontal drag (touch-action: pan-y blocks
+        // scroll), so re-reading it per event was a needless forced-layout risk.
+        rect = card.getBoundingClientRect();
+      }
+
+      if (!active) return;
+      lastClientX = e.clientX;
+      if (!rafScheduled) {
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          applyDrag(pid, rect, fillEl, labelEl, lastClientX);
+        });
+      }
+    });
+
+    card.addEventListener('pointerup', () => {
+      if (active) {
+        active = false;
+        card.classList.remove('dragging');
+        const vol = parseInt(labelEl.textContent);
+        sendVolume(pid, vol);
+      }
+      decided = false;
+    });
+
+    card.addEventListener('pointercancel', () => {
+      if (active) {
+        const prev = pendingUpdates[pid];
+        if (prev?.timer)      clearTimeout(prev.timer);
+        if (prev?.clearTimer) clearTimeout(prev.clearTimer);
+        delete pendingUpdates[pid];
+      }
+      active = false;
+      decided = false;
+      card.classList.remove('dragging');
+    });
+  }
+
+  function applyDrag(pid, rect, fillEl, labelEl, clientX) {
+    const vol = Math.round(Math.max(0, Math.min(100,
+      (clientX - rect.left) / rect.width * 100
+    )));
+
+    fillEl.style.transform = `scaleX(${vol / 100})`;
+    labelEl.textContent = vol;
+
+    const prev = pendingUpdates[pid];
+    if (prev?.timer)      clearTimeout(prev.timer);
+    if (prev?.clearTimer) clearTimeout(prev.clearTimer);
+    pendingUpdates[pid] = {
+      volume: vol,
+      timer: setTimeout(() => sendVolume(pid, vol), 80)
+    };
+  }
+
+  function sendVolume(pid, vol, muted) {
+    const payload = { pid, volume: vol };
+    if (muted !== undefined) payload.muted = muted;
+    postLatest('/api/volume', pid, payload);
+    // Hold the optimistic value in pendingUpdates for ~1.5s so the next
+    // watcher emit doesn't revert it before the server applies the change.
+    const prev = pendingUpdates[pid];
+    if (prev?.timer)      clearTimeout(prev.timer);
+    if (prev?.clearTimer) clearTimeout(prev.clearTimer);
+    pendingUpdates[pid] = {
+      volume: vol,
+      muted: muted !== undefined ? muted : prev?.muted,
+      clearTimer: setTimeout(() => { delete pendingUpdates[pid]; }, 1500),
+    };
+  }
+
+  // ── Wake Lock ────────────────────────────────────────────────────────────────
+  // Screen Wake Lock API (HTTPS + iOS 16.4+ / modern Chrome/Firefox/Edge).
+
+
+  let wakeLock = null;
+
+  function _setWakeIndicator(active) {
+    _wakeActive = active;
+    _renderStatus();
+  }
+
+  async function acquireWakeLock() {
+    if (_wakeManuallyDisabled) return;
+    if (!_connected) return;
+    if (wakeLock) { _setWakeIndicator(true); return; }
+    if (!('wakeLock' in navigator)) { _setWakeIndicator(false); return; }
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      _setWakeIndicator(true);
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+        _setWakeIndicator(false);
+        // Auto-retry only if not manually disabled, page is visible, and still connected
+        if (!_wakeManuallyDisabled && document.visibilityState === 'visible' && _connected) {
+          setTimeout(acquireWakeLock, 500);
+        }
+      });
+    } catch (_) {
+      _setWakeIndicator(false);
+    }
+  }
+
+  async function toggleWakeLock() {
+    if (wakeLock) {
+      // User wants screen to be able to sleep — release and remember the choice
+      _wakeManuallyDisabled = true;
+      try { await wakeLock.release(); } catch (_) {}
+    } else {
+      // User wants to re-enable
+      _wakeManuallyDisabled = false;
+      await acquireWakeLock();
+    }
+  }
+
+  document.getElementById('wakeLockBtn').addEventListener('click', toggleWakeLock);
+
+  // Self-healing: re-acquire if the lock got dropped while page is visible
+  setInterval(() => {
+    if (!_wakeManuallyDisabled && document.visibilityState === 'visible' && !wakeLock && _connected) {
+      acquireWakeLock();
+    }
+  }, 15000);
+
+  // iOS Safari typically requires a user gesture for the first request.
+  const _standalone = navigator.standalone === true ||
+                      matchMedia('(display-mode: standalone)').matches;
+  if (_standalone) acquireWakeLock();
+  ['pointerdown', 'touchstart', 'click'].forEach(ev =>
+    document.addEventListener(ev, acquireWakeLock, { once: true })
+  );
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      acquireWakeLock();
+      // Phones suspend background tabs; reconnect for a fresh snapshot if needed.
+      if (!events || events.readyState === EventSource.CLOSED || Date.now() - lastEventAt > 10000) {
+        connectEvents();
+      }
+    }
+  });
+
+  // ── Discord voice ────────────────────────────────────────────────────────────
+
+  function refreshDiscordPanel() {
+    const panel = document.querySelector('.discord-panel');
+    if (!panel) return;
+    const inner = panel.querySelector('.discord-panel-inner') || panel;
+
+    // Show the expand button only while in a call; auto-collapse if we just left
+    const expandBtn = panel.previousElementSibling?.querySelector('.expand-btn');
+    if (expandBtn) {
+      const inCall = !!discordVoice.in_call;
+      expandBtn.style.display = inCall ? '' : 'none';
+      if (!inCall && discordExpanded) {
+        discordExpanded = false;
+        expandBtn.classList.remove('open');
+        panel.style.height = '0';
+      }
+    }
+
+    if (!discordVoice.in_call || !discordVoice.users?.length) {
+      inner.innerHTML = '';
+      return;
+    }
+
+    // Apply any optimistic overrides so server-side polling doesn't revert
+    // a just-changed volume/mute before Discord catches up.
+    const users = discordVoice.users.map(u => {
+      const p = pendingDiscordUpdates[u.id];
+      if (!p) return u;
+      return {
+        ...u,
+        ...(p.volume !== undefined && { volume: p.volume }),
+        ...(p.mute   !== undefined && { mute:   p.mute   }),
+      };
+    });
+
+    const existingUsers = {};
+    inner.querySelectorAll('[data-user-id]').forEach(el => {
+      existingUsers[el.dataset.userId] = el;
+    });
+
+    const newIds = new Set(users.map(u => u.id));
+    Object.keys(existingUsers).forEach(id => {
+      if (!newIds.has(id)) existingUsers[id].remove();
+    });
+
+    users.forEach(user => {
+      if (existingUsers[user.id]) {
+        const card = existingUsers[user.id];
+        const fill = card.querySelector('.vol-fill');
+        const newTransform = `scaleX(${user.volume / 200})`;
+        if (fill.style.transform !== newTransform) fill.style.transform = newTransform;
+        const label = card.querySelector('.vol-label');
+        const newText = String(user.volume);
+        if (label.textContent !== newText) label.textContent = newText;
+        const btn = card.querySelector('.mute-btn');
+        if (btn && btn.classList.contains('active') !== !!user.mute) {
+          btn.classList.toggle('active', !!user.mute);
+          btn.innerHTML = user.mute ? ICON_MUTE : ICON_VOL;
+        }
+        if (card.classList.contains('muted') !== !!user.mute) {
+          card.classList.toggle('muted', !!user.mute);
+        }
+      } else {
+        inner.appendChild(createUserCard(user));
+      }
+    });
+
+  }
+
+  function createUserCard(user) {
+    const card = document.createElement('div');
+    card.className = `card${user.mute ? ' muted' : ''}`;
+    card.dataset.userId = user.id;
+    const avatarHtml = user.avatar
+      ? `<img src="${escapeHtml(user.avatar)}" alt="">`
+      : escapeHtml(user.name.slice(0, 2).toUpperCase());
+    card.innerHTML = `
+      <div class="vol-fill" style="transform:scaleX(${Number(user.volume) / 200})"></div>
+      <div class="card-inner">
+        <div class="app-icon round-icon">${avatarHtml}</div>
+        <div class="app-name">${escapeHtml(user.name)}</div>
+        <div class="vol-label">${Number(user.volume)}</div>
+        <button class="mute-btn ${user.mute ? 'active' : ''}">
+          ${user.mute ? ICON_MUTE : ICON_VOL}
+        </button>
+      </div>
+    `;
+    card.querySelector('.mute-btn').addEventListener('click', e => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      const newMute = !card.classList.contains('muted');
+      card.classList.toggle('muted', newMute);
+      btn.classList.toggle('active', newMute);
+      btn.innerHTML = newMute ? ICON_MUTE : ICON_VOL;
+      const u = discordVoice.users?.find(u => u.id === user.id);
+      if (u) u.mute = newMute;
+      sendDiscordMute(user.id, newMute);
+    });
+    initUserDrag(card, user.id);
+    return card;
+  }
+
+  function initUserDrag(card, userId) {
+    let startX = 0, startY = 0, active = false, decided = false;
+    let rect = null;
+    let rafScheduled = false;
+    let lastClientX = 0;
+    const fillEl  = card.querySelector('.vol-fill');
+    const labelEl = card.querySelector('.vol-label');
+
+    card.addEventListener('pointerdown', e => {
+      startX = e.clientX;
+      startY = e.clientY;
+      active = false;
+      decided = false;
+    });
+    card.addEventListener('pointermove', e => {
+      if (!e.buttons) return;
+      if (decided && !active) return;
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!decided && Math.sqrt(dx * dx + dy * dy) < 12) return;
+
+      if (!decided) {
+        decided = true;
+        if (Math.abs(dy) * 1.2 >= Math.abs(dx)) return;
+        active = true;
+        card.classList.add('dragging');
+        card.setPointerCapture(e.pointerId);
+        rect = card.getBoundingClientRect();
+      }
+
+      if (!active) return;
+      lastClientX = e.clientX;
+      if (!rafScheduled) {
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          applyUserDrag(userId, rect, fillEl, labelEl, lastClientX);
+        });
+      }
+    });
+    card.addEventListener('pointerup', () => {
+      if (active) {
+        active = false;
+        card.classList.remove('dragging');
+        const vol = parseInt(labelEl.textContent);
+        sendDiscordVolume(userId, vol);
+      }
+      decided = false;
+    });
+    card.addEventListener('pointercancel', () => {
+      active = false;
+      decided = false;
+      card.classList.remove('dragging');
+    });
+  }
+
+  function applyUserDrag(userId, rect, fillEl, labelEl, clientX) {
+    const vol = Math.round(Math.max(0, Math.min(200,
+      (clientX - rect.left) / rect.width * 200
+    )));
+    fillEl.style.transform = `scaleX(${vol / 200})`;
+    labelEl.textContent = vol;
+    // Seed the pending override so panel refreshes don't revert mid-drag
+    const prev = pendingDiscordUpdates[userId];
+    if (prev?.clearTimer) clearTimeout(prev.clearTimer);
+    pendingDiscordUpdates[userId] = { ...(prev || {}), volume: vol };
+  }
+
+  function _setDiscordPending(userId, patch) {
+    const prev = pendingDiscordUpdates[userId];
+    if (prev?.clearTimer) clearTimeout(prev.clearTimer);
+    pendingDiscordUpdates[userId] = {
+      ...(prev || {}),
+      ...patch,
+      clearTimer: setTimeout(() => { delete pendingDiscordUpdates[userId]; }, 1500),
+    };
+  }
+
+  function sendDiscordVolume(userId, vol) {
+    postLatest('/api/discord', userId, { user_id: userId, volume: vol });
+    _setDiscordPending(userId, { volume: vol });
+  }
+
+  function sendDiscordMute(userId, mute) {
+    postLatest('/api/discord', userId, { user_id: userId, mute });
+    _setDiscordPending(userId, { mute });
+  }
+
+  // ── Tabs ─────────────────────────────────────────────────────────────────────
+
+  let activeTab = 'mixer';
+
+  function switchTab(tab) {
+    activeTab = tab;
+    document.getElementById('mixerPanel').style.display      = tab === 'mixer'      ? '' : 'none';
+    document.getElementById('soundboardPanel').style.display = tab === 'soundboard' ? '' : 'none';
+    document.getElementById('tabMixer').classList.toggle('active',      tab === 'mixer');
+    document.getElementById('tabSoundboard').classList.toggle('active', tab === 'soundboard');
+    if (tab === 'soundboard') loadSoundboard();
+    if (tab === 'mixer') refreshDiscordPanel(); // re-sync panel height after hidden updates
+  }
+
+  document.getElementById('tabMixer').addEventListener('click',      () => switchTab('mixer'));
+  document.getElementById('tabSoundboard').addEventListener('click', () => switchTab('soundboard'));
+
+  // ── Soundboard ────────────────────────────────────────────────────────────────
+
+  let soundboardSounds = [];
+  let soundboardGuilds = {};
+  let sbLoaded = false;
+  let sbLoadedAt = 0;
+  const SB_REFRESH_MS = 30000; // matches server-side /api/soundboard/sounds cache TTL
+  let sbGuildFilter = null; // null = All
+
+  async function loadSoundboard(force) {
+    const panel = document.getElementById('soundboardPanel');
+    if (!discordVoice.in_call) {
+      panel.innerHTML = '<div class="sb-msg">Join a voice channel to play sounds.</div>';
+      sbLoaded = false;
+      return;
+    }
+    if (sbLoaded && !force && (Date.now() - sbLoadedAt < SB_REFRESH_MS)) return;
+    if (!sbLoaded) panel.innerHTML = '<div class="loading"><div class="spinner"></div> loading…</div>';
+    try {
+      const r = await fetch('/api/soundboard/sounds');
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.error || r.statusText);
+      }
+      const data = await r.json();
+      soundboardSounds = data.sounds || [];
+      soundboardGuilds = data.guilds || {};
+      sbLoaded = true;
+      sbLoadedAt = Date.now();
+      renderSoundboard();
+    } catch(e) {
+      if (!sbLoaded) {
+        panel.innerHTML = `<div class="sb-msg">Couldn't load sounds<br><small>${escapeHtml(String(e.message || e))}</small></div>`;
+      }
+    }
+  }
+
+  // Keep the soundboard current while it's the visible tab, in case sounds
+  // are added/removed on the Discord side while the app stays open.
+  setInterval(() => {
+    if (activeTab === 'soundboard' && discordVoice.in_call) loadSoundboard();
+  }, SB_REFRESH_MS);
+
+  function makeSoundBtn(sound) {
+    const btn = document.createElement('button');
+    btn.className = 'sb-btn';
+    btn.disabled = !discordVoice.in_call;
+    let emojiHtml;
+    if (sound.emoji_id) {
+      emojiHtml = `<span class="sb-emoji"><img src="https://cdn.discordapp.com/emojis/${encodeURIComponent(sound.emoji_id)}.webp?size=64" alt="${escapeHtml(sound.emoji_name || '')}"></span>`;
+    } else if (sound.emoji_name) {
+      emojiHtml = `<span class="sb-emoji">${escapeHtml(sound.emoji_name)}</span>`;
+    } else {
+      emojiHtml = `<span class="sb-emoji"><span class="sb-emoji-placeholder">${escapeHtml(sound.name.slice(0,2).toUpperCase())}</span></span>`;
+    }
+    btn.innerHTML = `${emojiHtml}<span class="sb-name">${escapeHtml(sound.name)}</span>`;
+    btn.addEventListener('click', () => playSound(btn, sound));
+    return btn;
+  }
+
+  function renderSoundboard() {
+    const panel = document.getElementById('soundboardPanel');
+    panel.innerHTML = '';
+
+    // Build server filter chips (only if there are multiple guilds)
+    const guildIds = [...new Set(
+      soundboardSounds
+        .filter(s => s.guild_id && String(s.guild_id) !== '0')
+        .map(s => String(s.guild_id))
+    )];
+
+    if (guildIds.length > 0) {
+      const filters = document.createElement('div');
+      filters.className = 'sb-filters';
+
+      const allChip = document.createElement('button');
+      allChip.className = 'sb-chip' + (sbGuildFilter === null ? ' active' : '');
+      allChip.dataset.guildId = 'all';
+      allChip.textContent = 'All';
+      allChip.addEventListener('click', () => setSbFilter(null));
+      filters.appendChild(allChip);
+
+      guildIds.forEach(id => {
+        const chip = document.createElement('button');
+        chip.className = 'sb-chip' + (sbGuildFilter === id ? ' active' : '');
+        chip.dataset.guildId = id;
+        chip.textContent = soundboardGuilds[id] || id;
+        chip.addEventListener('click', () => setSbFilter(id));
+        filters.appendChild(chip);
+      });
+
+      panel.appendChild(filters);
+    }
+
+    panel.appendChild(buildSoundGrid());
+  }
+
+  function setSbFilter(id) {
+    sbGuildFilter = id;
+    // Update chip highlights in-place — no scroll reset
+    document.querySelectorAll('.sb-chip').forEach(chip => {
+      chip.classList.toggle('active', chip.dataset.guildId === (id ?? 'all'));
+    });
+    // Swap only the grid
+    const panel = document.getElementById('soundboardPanel');
+    const old = panel.querySelector('.sb-grid, .sb-msg');
+    const fresh = buildSoundGrid();
+    if (old) old.replaceWith(fresh); else panel.appendChild(fresh);
+  }
+
+  function buildSoundGrid() {
+    const filtered = sbGuildFilter
+      ? soundboardSounds.filter(s => String(s.guild_id) === sbGuildFilter)
+      : soundboardSounds;
+
+    if (!filtered.length) {
+      const msg = document.createElement('div');
+      msg.className = 'sb-msg';
+      msg.textContent = 'No sounds';
+      return msg;
+    }
+
+    const groups = {};
+    [...filtered]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach(sound => {
+        const letter = sound.name[0].toUpperCase().replace(/[^A-Z]/, '#');
+        if (!groups[letter]) groups[letter] = [];
+        groups[letter].push(sound);
+      });
+
+    const grid = document.createElement('div');
+    grid.className = 'sb-grid';
+    Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).forEach(([letter, sounds]) => {
+      const hdr = document.createElement('div');
+      hdr.className = 'sb-section-header';
+      hdr.textContent = letter;
+      grid.appendChild(hdr);
+      sounds.forEach(sound => grid.appendChild(makeSoundBtn(sound)));
+    });
+    return grid;
+  }
+
+  async function playSound(btn, sound) {
+    if (btn.disabled) return;
+    btn.classList.add('playing');
+    try {
+      const r = await fetch('/api/soundboard/play', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sound_id: sound.sound_id, guild_id: sound.guild_id }),
+      });
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        console.warn('Soundboard play failed:', data.error);
+      }
+    } catch(e) {
+      console.warn('Soundboard play error:', e);
+    } finally {
+      setTimeout(() => btn.classList.remove('playing'), 700);
+    }
+  }
+
+  // ── Mute ─────────────────────────────────────────────────────────────────────
+
+  function onMute(e) {
+    const btn = e.currentTarget;
+    const card = btn.closest('.card');
+    const pid = parseInt(card.dataset.pid);
+    const session = sessions.find(s => s.pid === pid);
+    if (!session) return;
+
+    const newMuted = !session.muted;
+    session.muted = newMuted;
+    card.classList.toggle('muted', newMuted);
+    btn.classList.toggle('active', newMuted);
+    btn.innerHTML = newMuted ? ICON_MUTE : ICON_VOL;
+    // sendVolume seeds pendingUpdates with the optimistic value + clearTimer,
+    // so the next watcher emit doesn't revert before the server applies it.
+    sendVolume(pid, session.volume, newMuted);
+  }
+
+</script>
+</body>
+</html>

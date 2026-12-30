@@ -1,0 +1,27 @@
+# Builds the installer for a version tag and puts it on the Releases page.
+# Installed copies don't offer it until update.json is signed: see release.ps1.
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write     # to create the release
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          .\build.ps1
+          $built = [Diagnostics.FileVersionInfo]::GetVersionInfo("$PWD\build\VolumeMixer.exe").FileVersion
+          if ("v$built" -ne "$env:GITHUB_REF_NAME.0") { throw "The tag is $env:GITHUB_REF_NAME but the code says $built" }
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME release\SideDeckSetup.exe release\SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "Version $($env:GITHUB_REF_NAME.TrimStart('v'))" --generate-notes
+          if ($LASTEXITCODE) { throw 'Creating the release failed' }

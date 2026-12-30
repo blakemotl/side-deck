@@ -1,0 +1,16 @@
+# Build output
+build/
+release/
+
+# Secrets and per-machine files
+*.key
+*.crt
+*.pem
+*.pfx
+config.env
+.op.env
+.secret_key
+home_cert/
+server.log*
+server.url
+.claude/settings.local.json

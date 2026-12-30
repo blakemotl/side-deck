@@ -1,0 +1,19 @@
+# Builds and tests every change.
+name: Test
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', update.json]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\build.ps1
