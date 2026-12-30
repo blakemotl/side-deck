@@ -20,7 +20,7 @@ namespace VolumeMixer
     {
         // Both are needed; while either is empty, updates are off.
         public static readonly string Repository = "blakemotl/side-deck";
-        public static readonly string PublicKey = "";       // written by release.ps1 -NewKey
+        public static readonly string PublicKey = "RUNTMSAAAACbfRO/uUPjPeARd3f+MjbrxQ2sUEb1DO5R6cVHTY8EZlgx3tE9XD+5JBsC2Fz/cDcQ/QaQ1HIJXEzCPE3NTVR3";       // written by release.ps1 -NewKey
 
         public static string Manifest { get { return "https://raw.githubusercontent.com/" + Repository + "/main/update.json"; } }
         public static string Installer(string version) { return "https://github.com/" + Repository + "/releases/download/v" + version + "/SideDeckSetup.exe"; }
