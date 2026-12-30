@@ -23,5 +23,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME release\SideDeckSetup.exe release\SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "Version $($env:GITHUB_REF_NAME.TrimStart('v'))" --generate-notes
+          gh release create $env:GITHUB_REF_NAME release\SideDeckSetup.exe release\SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title $env:GITHUB_REF_NAME.TrimStart('v') --generate-notes
           if ($LASTEXITCODE) { throw 'Creating the release failed' }
