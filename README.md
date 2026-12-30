@@ -1,149 +1,126 @@
 # Side Deck
 
-Control Windows per-app volume from your phone, tablet, or any browser on your network.
+Control the volume of each app on your Windows PC from any device with a web browser. It does the job of a Stream Deck or desktop mixer, using a tablet, phone or computer you already have.
 
-## Install on another PC (recommended)
+Below, "the PC" is the Windows computer whose volume you control, and "device" is whatever you control it from.
 
-1. Download `SideDeckSetup.exe` and `SHA256SUMS.txt` from the [Releases page](https://github.com/blakemotl/side-deck/releases), or build it yourself (see below).
-2. On the target PC, check the hash before running it (the installer isn't code-signed yet):
-   ```powershell
-   (Get-FileHash .\SideDeckSetup.exe -Algorithm SHA256).Hash
-   ```
-3. Run it and choose how you'll connect:
-   - **Home network**: devices on the same network. Nothing else to install. Windows asks for admin approval once, for a firewall rule limited to the local network.
-   - **Tailscale**: also works away from home. No admin approval needed, but Tailscale must be on this PC and on each device.
-4. **On that PC**, set a password when the mixer opens. First-time setup is only accepted from the PC itself. It then shows how to connect your iPad or phone.
+## Install
 
-To change your choice later, run the installer again.
+The PC needs Windows 10 (version 1903 or later) or Windows 11. Devices need only a browser, plus Tailscale if you choose that.
 
-Nothing else is needed on the target PC. It's one small EXE that uses .NET Framework 4.8, which is part of Windows 10 (1903 and later) and Windows 11 and is updated by Windows Update. It installs per-user and registers the `VolumeMixer` logon task.
+1. On the PC, download `SideDeckSetup.exe` from the [Releases page](https://github.com/blakemotl/side-deck/releases) and run it. Windows may warn about an unknown publisher, because the installer isn't code-signed.
+2. Choose how devices will connect:
+   - **Home network:** for devices on the same network as the PC. Windows asks for admin approval once, to add a firewall rule for the local network.
+   - **Tailscale:** also works away from home. The PC and each device need [Tailscale](https://tailscale.com), signed in to the same account.
+3. When Side Deck opens on the PC, set a password. It then shows how to connect a device.
 
-Silent install: `SideDeckSetup.exe /VERYSILENT /NETWORK=home` (or `/NETWORK=tailscale`). Add `/NOFIREWALL` to manage the firewall rule yourself. Without `/NETWORK`, upgrades keep their mode and new installs use Tailscale.
+To change how devices connect, run the installer again.
 
-## Add an iPad or iPhone (Home network)
+To check the download, compare the result of this command with `SHA256SUMS.txt` on the same page:
 
-Each device does this once, on the same network as the PC:
+```powershell
+(Get-FileHash .\SideDeckSetup.exe -Algorithm SHA256).Hash
+```
 
-1. On the PC, open `http://localhost:5000/connect`. It shows the address to use and the certificate's fingerprint.
-2. On the device, open `http://<pc-name>.local:5000` in Safari and follow the steps: download the certificate, check its fingerprint against the PC, install it, then switch it on under Settings > General > About > Certificate Trust Settings.
-3. Open `https://<pc-name>.local:5000`, sign in, and add it to the Home Screen.
+## Connect a device
 
-Renaming the PC or reinstalling after an uninstall makes a new certificate, so devices have to repeat this. Otherwise it lasts about 10 years.
+To see the address to use, open Side Deck from the PC's Start menu and add `/connect` to the address in the browser.
+
+**Tailscale:** open that address on the device and sign in.
+
+**Home network:** each device has to trust the PC's certificate once, which keeps the connection encrypted.
+
+1. On the device, open `http://<pc-name>.local:5000` and follow the steps to install the certificate. They're written for iPhone and iPad. On other devices, download the certificate from that page and add it as a trusted authority in the system or browser settings.
+2. Before trusting it, check that its fingerprint matches the one on the PC's `/connect` page.
+3. Open `https://<pc-name>.local:5000` and sign in.
+
+The certificate lasts about 10 years. Renaming the PC, or uninstalling and reinstalling, makes a new one that every device has to trust again.
+
+On a phone or tablet, add the page to the Home Screen to use it like an app.
+
+## Good to know
+
+- Only apps that are playing sound, or did recently, are listed. The list updates by itself.
+- Volumes for people in a Discord voice channel are optional: see [Discord](#discord).
 
 ## Updates
 
-Once a day the mixer looks at this project's GitHub page for a new version. If there is one, the page offers it, and anyone signed in can install it with one tap. Settings, password and certificates are kept, and the page comes back by itself after a few seconds.
+Side Deck checks this GitHub page for a new version once a day and offers it on the page. Anyone signed in can install it with one tap. Your settings, password and certificates are kept.
 
-Only versions signed with the publisher's key are accepted. The check sends nothing about you or the PC, though GitHub sees its internet address, as with any website. To turn it off, set `UPDATE_CHECK=off` in `config.env`.
+It only accepts versions signed with the publisher's key. The check sends nothing about you or the PC, though GitHub sees its internet address, as with any website.
 
-### Publishing a version
+## Settings
 
-1. `.\release.ps1 2.1.0` sets the version, tags it and pushes. GitHub builds and tests it and adds the installer to the Releases page.
-2. Install that one yourself and try it.
-3. `.\release.ps1 2.1.0 -Publish` signs it with the key from 1Password. PCs start offering it within a day.
+Settings are in `config.env`, in `%LOCALAPPDATA%\Programs\VolumeMixer`. Side Deck used to be called Volume Mixer, and its folder, program and startup task still use that name.
 
-The first time, `.\release.ps1 -NewKey` makes the key.
+| Setting | Default | What it does |
+|---|---|---|
+| `BIND_MODE` | `tailscale` | Who can connect: `lan` (Home network), `tailscale`, or `localhost` (only the PC itself) |
+| `PORT` | `5000` | The port in the address |
+| `ALLOWED_HOSTS` | | Extra names for reaching the PC, separated by commas, such as `pc.home.lan` |
+| `DISCORD_RPC` | `on` | `off` turns off the Discord panel |
+| `UPDATE_CHECK` | `on` | `off` stops checking for new versions |
 
-## Build it yourself
+Restart Side Deck after a change:
 
-Needs only [Inno Setup 6](https://jrsoftware.org/isinfo.php); the C# compiler comes with Windows. This compiles, runs the tests and puts the installer in `release`:
+```powershell
+Stop-ScheduledTask VolumeMixer; Start-ScheduledTask VolumeMixer
+```
+
+If it doesn't start, `server.log` in the same folder says why. Environment variables with the same names override the file.
+
+### Password
+
+To change it, add `/password` to Side Deck's address. Every other device then has to sign in again.
+
+### Discord
+
+This needs your own [Discord application](https://discord.com/developers/applications). Set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` as environment variables, save them once with this command, then restart Side Deck:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\VolumeMixer\VolumeMixer.exe" --store-discord
+```
+
+### Your own certificate
+
+Put a matching `.crt` and `.key` file in the folder above, and Side Deck uses them instead of its own certificate.
+
+### Install without questions
+
+```powershell
+.\SideDeckSetup.exe /VERYSILENT /NETWORK=home
+```
+
+Use `/NETWORK=tailscale` for Tailscale. Without `/NETWORK`, an upgrade keeps its current choice and a new install uses Tailscale. `/NOFIREWALL` leaves the firewall alone. To add the rule yourself, run this in an admin terminal:
+
+```powershell
+netsh advfirewall firewall add rule name="Side Deck" dir=in action=allow protocol=TCP localport=5000 remoteip=localsubnet
+```
+
+## Security
+
+- **Sign-in:** every mode needs a password, and only the PC itself can set the first one. Five wrong passwords from one address lock it out for 5 minutes. Sign-ins last 30 days.
+- **Storage:** only a salted hash of the password is kept, in Windows Credential Manager.
+- **Home network:** over plain HTTP, devices get only the setup steps and the public certificate. Everything else needs HTTPS. The key that signed the certificate is destroyed right away, so trusting it doesn't let anyone imitate other websites.
+- **Tailscale:** Side Deck is reachable only through Tailscale. For an `https://` address, turn on HTTPS Certificates in the Tailscale admin console. Side Deck gets and renews the certificate itself.
+- **Few parts to patch:** it's one small program that runs without admin rights and uses the .NET Framework built into Windows, which Windows Update keeps current.
+
+## Development
+
+Building needs Windows and [Inno Setup 6](https://jrsoftware.org/isinfo.php). This compiles, runs the tests and puts the installer in `release`:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
----
+To publish a version:
 
-## Configuration (`config.env`)
+1. `.\release.ps1 2.1.0` sets the version and pushes it. GitHub builds, tests and posts the installer.
+2. Install that one and try it.
+3. `.\release.ps1 2.1.0 -Publish` signs it with the key in 1Password. PCs offer it within a day.
 
-Create or edit `config.env` next to `VolumeMixer.exe` (`%LOCALAPPDATA%\Programs\VolumeMixer`). Restart the task for changes to take effect.
+`.\release.ps1 -NewKey` made that key, and is only needed once.
 
-```env
-# Bind mode: tailscale | lan | localhost
-BIND_MODE=lan
-
-# Port
-PORT=5000
-
-# Extra host names the browser may use to reach this PC (comma-separated), e.g. a LAN DNS name.
-# This PC's own names/IPs and its Tailscale name are always allowed.
-# ALLOWED_HOSTS=mixer.home.lan
-
-# Turn off the Discord integration
-# DISCORD_RPC=off
-
-# Don't check for new versions
-# UPDATE_CHECK=off
-```
-
-Environment variables with the same names win over `config.env`. A setting that isn't valid, such as a misspelt `BIND_MODE`, stops the mixer from starting; the reason is in `server.log`.
-
-### Password
-
-On first visit the app shows a setup page where you create a password. Only a salted hash of it is kept, in **Windows Credential Manager**. To change it, open `/password`, or follow the link on the `/connect` page. Every other device then has to sign in again.
-
-The session signing key (`SECRET_KEY`) is also generated automatically on first start and stored in Credential Manager.
-
-### Restart after config changes
-
-```powershell
-Stop-ScheduledTask  -TaskName VolumeMixer
-Start-ScheduledTask -TaskName VolumeMixer
-```
-
----
-
-## Bind modes
-
-| Mode | Binds to | Use when |
-|------|----------|----------|
-| `lan` | All interfaces | Home network: other devices on your local network, over HTTPS |
-| `tailscale` | Tailscale IP only | Accessing over your tailnet |
-| `localhost` | `127.0.0.1` only | This PC only |
-
-Every mode needs a password.
-
-In `lan` mode, other devices only get setup steps and the public certificate over plain HTTP. The sign-in page and the mixer need HTTPS. The PC itself uses `http://localhost:5000`.
-
----
-
-## Authentication
-
-Everything needs a sign-in, at `/login`.
-
-- Logins last 30 days. Five wrong passwords from one address lock it out for 5 minutes.
-- Until a password is set, the app stays in setup mode, and only the PC itself can set one.
-
----
-
-## HTTPS / TLS
-
-**Home network (`lan`):** the mixer makes its own certificate for `<pc-name>.local` on first start, in the `home_cert` folder. The key that signs it is destroyed straight away, so trusting the certificate on a device doesn't let anyone imitate other sites. If the certificate can't be created, other devices are refused rather than served unencrypted.
-
-**Tailscale:**
-Set `BIND_MODE=tailscale`. The server runs `tailscale cert` at startup and every 12 hours, and swaps in the renewed cert without a restart. HTTPS certificates must be enabled for your tailnet in the Tailscale admin console.
-
-**Bring your own cert:**
-Drop a `.crt` + `.key` file pair next to `VolumeMixer.exe`. The server uses it at startup instead of making its own.
-
----
-
-## Firewall (LAN mode)
-
-The installer adds this rule for Home network. To add it yourself, in an admin terminal:
-
-```
-netsh advfirewall firewall add rule name="Side Deck" dir=in action=allow protocol=TCP localport=5000 remoteip=localsubnet
-```
-
----
-
-## Notes
-
-- Only apps currently outputting audio appear (Windows only exposes active sessions).
-- The page updates automatically when apps start or stop playing audio.
-- Discord voice channel member volumes require a Discord application. Set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` as environment variables and run `VolumeMixer.exe --store-discord` once to save them in Credential Manager. With 1Password: `op run --env-file=.op.env -- "$env:LOCALAPPDATA\Programs\VolumeMixer\VolumeMixer.exe" --store-discord`. Then restart the task.
-
-## Licence
+## License
 
 [MIT](LICENSE)
